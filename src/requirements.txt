@@ -1,0 +1,5 @@
+# The Lambda runtime (Amazon Linux) ships without the IANA time-zone
+# database, so zoneinfo.ZoneInfo("America/New_York") fails at runtime.
+# tzdata provides the database as a Python package. boto3 is already present
+# in the Lambda runtime, so it is intentionally not listed here.
+tzdata

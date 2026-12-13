@@ -1,0 +1,193 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  SEIS 615 serverless cafe-app. A single Python Lambda function behind an HTTP
+  API renders the cafe pages and reads/writes order data in two DynamoDB
+  tables. Architecture: Customer (browser) -> Amazon API Gateway (HTTP API)
+  -> AWS Lambda -> Amazon DynamoDB. No EC2, VPC, load balancer or RDS.
+
+# ---------------------------------------------------------------------------
+# Parameters: everything an operator might tune without editing the template.
+# ---------------------------------------------------------------------------
+Parameters:
+  Currency:
+    Type: String
+    Default: "$"
+    Description: Currency symbol shown on prices and totals.
+  TimeZone:
+    Type: String
+    Default: America/New_York
+    Description: IANA time zone used to timestamp orders.
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    Description: Days to retain the function's CloudWatch logs.
+  ThrottlingRateLimit:
+    Type: Number
+    Default: 50
+    Description: HTTP API default route steady-state request rate limit.
+  ThrottlingBurstLimit:
+    Type: Number
+    Default: 100
+    Description: HTTP API default route burst request limit.
+
+# ---------------------------------------------------------------------------
+# Defaults applied to every serverless function in this template.
+# ---------------------------------------------------------------------------
+Globals:
+  Function:
+    Runtime: python3.13
+    Architectures:
+      - arm64
+    MemorySize: 256
+    Timeout: 10
+
+Resources:
+
+  # -------------------------------------------------------------------------
+  # DynamoDB: products catalogue (read) and orders (read/write).
+  # PAY_PER_REQUEST so there is no idle cost; both tables are deleted with
+  # the stack (default DeletionPolicy for SAM-managed tables).
+  # -------------------------------------------------------------------------
+  ProductsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: product_id
+          AttributeType: N
+      KeySchema:
+        - AttributeName: product_id
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: cafe-sls
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: order_number
+          AttributeType: N
+      KeySchema:
+        - AttributeName: order_number
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: cafe-sls
+
+  # -------------------------------------------------------------------------
+  # HTTP API (payload format 2.0). Default route throttling caps cost.
+  # -------------------------------------------------------------------------
+  CafeApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # "$default" stage is implicit; set throttling on the default route.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottlingRateLimit
+        ThrottlingBurstLimit: !Ref ThrottlingBurstLimit
+      Tags:
+        Project: cafe-sls
+
+  # -------------------------------------------------------------------------
+  # The one Lambda function: router + pages + data access.
+  # Least-privilege IAM via SAM policy templates (read products, CRUD orders)
+  # plus the basic Lambda logging policy that SAM attaches automatically.
+  # -------------------------------------------------------------------------
+  CafeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-CafeFunction"
+      CodeUri: src/
+      Handler: cafe.app.handler
+      Environment:
+        Variables:
+          PRODUCTS_TABLE: !Ref ProductsTable
+          ORDERS_TABLE: !Ref OrdersTable
+          CURRENCY: !Ref Currency
+          TIME_ZONE: !Ref TimeZone
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OrdersTable
+      Events:
+        Home:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /
+        About:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /about
+        Contact:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /contact
+        Menu:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /menu
+        Order:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: POST
+            Path: /order
+        OrderHistory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /orderHistory
+        Static:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref CafeApi
+            Method: GET
+            Path: /static/{proxy+}
+      Tags:
+        Project: cafe-sls
+
+  # -------------------------------------------------------------------------
+  # CloudWatch log group defined explicitly so it is deleted with the stack
+  # and has a bounded retention (default 7 days). The name must match the
+  # Lambda's default log group so the function writes here.
+  # -------------------------------------------------------------------------
+  CafeFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-CafeFunction"
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: cafe-sls
+
+# ---------------------------------------------------------------------------
+# Outputs: the URL, API id, function name and table names other steps need.
+# ---------------------------------------------------------------------------
+Outputs:
+  CafeUrl:
+    Description: Base URL of the cafe (HTTP API default stage).
+    Value: !Sub "https://${CafeApi}.execute-api.${AWS::Region}.amazonaws.com/"
+  ApiId:
+    Description: HTTP API id.
+    Value: !Ref CafeApi
+  FunctionName:
+    Description: Lambda function name.
+    Value: !Ref CafeFunction
+  ProductsTableName:
+    Description: DynamoDB products table name.
+    Value: !Ref ProductsTable
+  OrdersTableName:
+    Description: DynamoDB orders table name.
+    Value: !Ref OrdersTable

@@ -1,0 +1,26 @@
+# SAM CLI configuration for the serverless cafe.
+# `sam deploy` (no flags) reads the [default.deploy.parameters] block below.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "cafe-serverless"
+
+[default.build.parameters]
+# Build each function in its own container-free virtualenv-style workflow.
+cached = true
+parallel = true
+
+[default.deploy.parameters]
+stack_name = "cafe-serverless"
+region = "us-east-1"
+# Let SAM create/reuse its managed S3 bucket for packaged artifacts.
+resolve_s3 = true
+# The template creates IAM roles for the Lambda function.
+capabilities = "CAPABILITY_IAM"
+# Non-interactive deploys (e.g. CI) and a tidy changeset confirmation flow.
+confirm_changeset = true
+# Tag every resource created by the stack.
+tags = "Project=cafe-sls"
+
+[default.validate.parameters]
+lint = true
